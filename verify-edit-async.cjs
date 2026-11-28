@@ -15,6 +15,7 @@ const assert=require('node:assert/strict');
    const req=route.request();
    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization,Content-Type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+   if(req.headers().authorization==='Bearer shiguang-route-check-invalid-key')return route.fulfill({status:401,headers,contentType:'application/json',body:JSON.stringify({error:{message:'invalid probe credential'}})});
    if(req.method()==='POST'){
     const form=await new Response(req.postDataBuffer(),{headers:{'Content-Type':req.headers()['content-type']}}).formData();
     const images=await Promise.all(form.getAll('image[]').map(async f=>({name:f.name,bytes:Buffer.from(await f.arrayBuffer())})));
@@ -50,7 +51,7 @@ const assert=require('node:assert/strict');
   mode='lost';await page.locator('#generate').click();await page.getByRole('button',{name:'重新生成（可能扣费）'}).waitFor();
   assert.equal(posts.length,2);assert.ok(posts.every(p=>p.path==='/v1/images/edits/async'));
   await page.reload();await ready();assert.equal(posts.length,2);
-  const paths=await page.evaluate(async()=>{const {defaults,submissionPath}=await import('./api.js?v=20261106-edit-prompts');return [submissionPath({...defaults,requestMode:'direct'},true),submissionPath({...defaults,editPath:'/custom/edit'},true),submissionPath({...defaults,baseUrl:'https://other.invalid'},true),submissionPath({...defaults,requestMode:'async',asyncEditPath:'/custom/edit/jobs'},true)];});
+  const paths=await page.evaluate(async()=>{const {defaults,submissionPath}=await import('./api.js?v=20261128-route-fix');return [submissionPath({...defaults,requestMode:'direct'},true),submissionPath({...defaults,editPath:'/custom/edit'},true),submissionPath({...defaults,baseUrl:'https://other.invalid'},true),submissionPath({...defaults,requestMode:'async',asyncEditPath:'/custom/edit/jobs'},true)];});
   assert.deepEqual(paths,['/v1/images/edits','/custom/edit','/v1/images/edits','/custom/edit/jobs']);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);
   console.log('PASS: async multi-image upload preserves original bytes/order/roles, old settings migrate, task ID persists before reload, refresh queries without another POST, uncertain edit submission never falls back/repeats, direct/custom provider settings retained.');

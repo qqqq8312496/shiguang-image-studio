@@ -11,9 +11,33 @@ export function endpoint(config,path) {
   const base = new URL(config.baseUrl);
   if (base.protocol !== 'https:' && !['localhost','127.0.0.1'].includes(base.hostname)) throw new Error('API 地址需要使用 HTTPS。');
   if (!path.startsWith('/') || path.startsWith('//') || path.includes('://')) throw new Error('接口路径应为 /v1/... 形式的相对路径。');
-  const url = new URL(base.href.replace(/\/$/,'') + path);
+  // Accept both https://host and SDK-style https://host/v1 without repeating /v1.
+  const basePath=base.pathname.replace(/\/+$/,'');
+  const version=basePath.match(/\/(v\d+(?:beta\d*)?)$/)?.[1];
+  const relative=version&&(path===`/${version}`||path.startsWith(`/${version}/`))?path.slice(version.length+1):path;
+  const url = new URL(base.origin+basePath+relative);
   if (url.origin !== base.origin) throw new Error('接口路径不能指向其他站点。');
   return url.href;
+}
+const routeChecks=new Map();
+export async function resolveSubmissionPath(config,hasImages,signal,onStatus=()=>{}){
+  const candidate=submissionPath(config,hasImages);
+  const direct=hasImages?config.editPath:config.generationPath;
+  if((config.requestMode||'auto')!=='auto'||candidate===direct)return candidate;
+  const url=endpoint(config,candidate);
+  const cached=routeChecks.get(url);
+  if(cached&&cached.expires>Date.now())return cached.promise;
+  onStatus('正在检查服务商支持的连接方式');
+  // Probe route availability BEFORE submitting any paid generation. Never use the user's key,
+  // prompt or photos, and never repeat a real generation POST after a failure.
+  const promise=(async()=>{
+    const response=await timedFetch(url,{method:'POST',headers:{Authorization:'Bearer shiguang-route-check-invalid-key','Content-Type':'application/json'},body:JSON.stringify({model:'__shiguang_route_check__',prompt:'',n:0})},Math.min(Number(config.timeout)||15,15),signal);
+    if([404,405].includes(response.status))return direct;
+    if([400,401,403].includes(response.status))return candidate;
+    throw new Error(`服务商接口检查返回 HTTP ${response.status}，请稍后重试或核对接口设置。`);
+  })();
+  routeChecks.set(url,{expires:Date.now()+5*60*1000,promise});
+  try{return await promise;}catch(error){routeChecks.delete(url);throw error;}
 }
 export function findValue(obj,keys) {
   if (!obj || typeof obj !== 'object') return null;
@@ -76,9 +100,17 @@ export async function generateImage({config,key,prompt,refs,size,quality,signal,
   else{headers['Content-Type']='application/json';body=JSON.stringify(values);}
   let payload={}, ref=resume?.ref||null;
   if(!resume){
-    onStatus('提交并等待生成结果');
-    try{payload=await readPayload(await timedFetch(endpoint(config,submissionPath(config,refs.length>0)),{method:'POST',headers,body},config.timeout,signal));}
+    let path;
+    try{path=await resolveSubmissionPath(config,refs.length>0,signal,onStatus);}
     catch(error){
+      if(signal.aborted)throw error;
+      error.message='连接检查阶段：'+error.message+' 尚未提交生图，可以稍后重试。';
+      error.stage='preflight';error.outcome='failed';throw error;
+    }
+    onStatus('提交并等待生成结果');
+    try{payload=await readPayload(await timedFetch(endpoint(config,path),{method:'POST',headers,body},config.timeout,signal));}
+    catch(error){
+      if([404,405].includes(error.httpStatus))error.message+=' 接口路径不可用，请在 API 设置中选择自动连接或核对服务商接口路径。';
       error.message='提交/接收生成结果阶段：'+error.message+(error.outcome==='failed'?' 服务商返回了错误。':' 网页未收到结果，后台可能已完成。请先查后台，或导入后台结果；重新生成可能再次扣费。');
       error.stage='submission';throw error;
     }

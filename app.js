@@ -1,4 +1,4 @@
-import {defaults,endpoint,generateImage} from './api.js?v=20261106-edit-prompts';
+import {defaults,endpoint,generateImage,resolveSubmissionPath} from './api.js?v=20261128-route-fix';
 const $=id=>document.getElementById(id);
 let config={...defaults}, key='', refs=[], batches=[], selected='', active=null, submitting=false, directory=null, previewItem=null, db=null;
 const urls=new Map();
@@ -100,7 +100,15 @@ $('settingsForm').onsubmit=e=>{
     $('settings').close();resumeInterruptedTasks();toast(rememberKey?'设置已保存，刷新后会记住 API Key':'设置已保存，API Key 仅本次使用');
   }catch(e){toast(['QuotaExceededError','SecurityError'].includes(e.name)?'浏览器不允许保存设置，请检查存储权限或退出无痕模式。':e.message);}
 };
-$('testConnection').onclick=async()=>{try{const c=settingsConfig();$('connectionResult').textContent='正在检查浏览器跨域访问…';const r=await fetch(endpoint(c,c.generationPath),{method:'POST',credentials:'omit',headers:{Authorization:'Bearer cors-check-invalid-key','Content-Type':'application/json'},body:JSON.stringify({model:c.model,prompt:'connection-check'}),signal:AbortSignal.timeout(15000)});$('connectionResult').textContent=r.status===401||r.status===403?`跨域可访问（HTTP ${r.status}）。未使用真实密钥，不验证余额或模型。`:`接口响应 HTTP ${r.status}。此检查不验证模型和余额。`;}catch(e){$('connectionResult').textContent='浏览器无法读取响应，请检查网络或服务商跨域配置。';}};
+$('testConnection').onclick=async()=>{
+  try{
+    const c=settingsConfig();$('connectionResult').textContent='正在检查接口连接…';
+    const signal=AbortSignal.timeout(30000);
+    const path=await resolveSubmissionPath(c,false,signal);
+    const r=await fetch(endpoint(c,path),{method:'POST',credentials:'omit',headers:{Authorization:'Bearer cors-check-invalid-key','Content-Type':'application/json'},body:JSON.stringify({model:'__shiguang_connection_check__',prompt:'',n:0}),signal});
+    $('connectionResult').textContent=[401,403].includes(r.status)?`接口可访问（HTTP ${r.status}）；本次将使用 ${path.endsWith('/async')?'任务模式':'直接等待结果'}。未使用真实密钥，不验证余额或模型。`:[404,405].includes(r.status)?'接口路径不存在，请选择自动连接或核对服务商的接口路径。':`接口响应 HTTP ${r.status}。此检查不验证模型和余额。`;
+  }catch(e){$('connectionResult').textContent='未能完成接口检查：'+e.message;}
+};
 function openDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open('shiguang-studio',1);req.onupgradeneeded=()=>req.result.createObjectStore('batches',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 async function storeBatch(batch){if(!db)return;try{await new Promise((resolve,reject)=>{const tx=db.transaction('batches','readwrite');tx.objectStore('batches').put(batch);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});}catch{toast('浏览器存储空间不足，请立即下载图片；当前页面仍可使用。');}}
 async function loadBatches(){
