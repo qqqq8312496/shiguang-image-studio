@@ -13,17 +13,19 @@ const assert=require('node:assert/strict');
   const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization,Content-Type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
   if(r.method()==='OPTIONS')return route.fulfill({status:204,headers});
   if(r.headers().authorization==='Bearer shiguang-route-check-invalid-key')return route.fulfill({status:401,headers,contentType:'application/json',body:JSON.stringify({error:{message:'invalid probe credential'}})});
-   if(r.method()==='POST'){
+  if(r.method()==='POST'){
    posts.push(new URL(r.url()).pathname);
    if(mode==='lost')return route.abort();
    if(mode==='denied')return route.fulfill({status:401,headers,contentType:'application/json',body:JSON.stringify({error:{message:'invalid test credential'}})});
+   if(mode==='missing')return route.fulfill({status:404,headers,contentType:'application/json',body:JSON.stringify({error:{message:'test submission route missing'}})});
    if(mode==='failed')return route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify({data:{task_id:'server-failed-task'}})});
    return route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify({data:{id:123,task_id:'test-async-task',status:'QUEUED'}})});
   }
   polls++;
   if(transientFailures>0){transientFailures--;return route.abort();}
   const failed=r.url().includes('server-failed-task');
-  return route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify({data:{task_id:'test-async-task',status:failed?'FAILED':ready?'SUCCESS':'IN_PROGRESS',fail_reason:failed?'test provider task failure':'',...(ready&&!failed?{data:[{b64_json:fixture.toString('base64')}]}:{})}})});
+  if(failed)return route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify({error:{message:'test provider task failure'},data:{task_id:'server-failed-task',status:'FAILED',fail_reason:'test provider task failure'}})});
+  return route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify({data:{task_id:'test-async-task',status:ready?'SUCCESS':'IN_PROGRESS',...(ready?{data:[{b64_json:fixture.toString('base64')}]}:{})}})});
  });
  // Old saved settings with no new fields must migrate to auto task mode.
  await p.evaluate(()=>localStorage.setItem('shiguang.config',JSON.stringify({baseUrl:'https://www.kuaiaiapi.com',model:'gpt-image-2.5',pollSeconds:1})));
@@ -46,18 +48,33 @@ const assert=require('node:assert/strict');
  assert.equal(posts.length,1);assert.ok(polls>=3);assert.ok((await p.locator('.image-card').nth(1).innerText()).includes('已停止'));
  // Unknown submission must not switch to synchronous POST or auto retry.
  mode='lost';await p.locator('#count').fill('1');await p.locator('#generate').click();await p.getByRole('button',{name:'重新生成（可能扣费）'}).waitFor();
- assert.equal(posts.length,2);assert.ok((await p.locator('.pending-content').innerText()).includes('结果待确认'));assert.equal(await p.getByRole('button',{name:'恢复后台结果'}).count(),1);
- await p.reload();await p.getByRole('button',{name:'恢复后台结果'}).last().waitFor();assert.equal(posts.length,2);
+ const uncertain=p.locator('.image-card').filter({hasText:'结果待确认'});
+ const more=uncertain.locator('summary').filter({hasText:/^更多$/});
+ const importButton=uncertain.getByRole('button',{name:'导入后台结果',exact:true});
+ assert.equal(posts.length,2);assert.equal(await more.count(),1);assert.equal(await importButton.isVisible(),false);
+ await p.reload();await more.waitFor();assert.equal(posts.length,2);
  // Recover a previous unknown record using a provider task ID, without a POST.
- await p.getByRole('button',{name:'恢复后台结果'}).last().click();await p.locator('#recoveryInput').fill('test-async-task');await p.locator('#recoverForm button[type=submit]').click();
+ await more.click();await importButton.click();await p.locator('#recoveryInput').fill('test-async-task');await p.locator('#recoverForm button[type=submit]').click();
  await p.waitForFunction(()=>document.querySelectorAll('.image-card img').length===2);await p.waitForFunction(()=>!document.querySelector('#generate').disabled);assert.equal(posts.length,2);
  // Explicit server failures remain distinguishable from transport uncertainty.
- mode='failed';await p.locator('#generate').click();await p.waitForFunction(()=>document.querySelector('.pending-content')?.textContent.includes('test provider task failure'));assert.ok((await p.locator('.pending-content').innerText()).includes('生成失败'));assert.equal(posts.length,3);
- mode='denied';await p.locator('#generate').click();await p.waitForFunction(()=>document.querySelector('.pending-content')?.textContent.includes('invalid test credential'));assert.ok((await p.locator('.pending-content').innerText()).includes('生成失败'));assert.equal(posts.length,4);
- const paths=await p.evaluate(async()=>{const {submissionPath,defaults}=await import('./api.js?v=20261128-route-fix');return [submissionPath(defaults,false),submissionPath(defaults,true),submissionPath({...defaults,baseUrl:'https://other.invalid'},false),submissionPath({...defaults,requestMode:'direct'},false)];});
+ const checkFailure=async(message,action)=>{
+  const card=p.locator('.image-card').filter({hasText:message});
+  await card.getByRole('button',{name:action,exact:true}).waitFor();
+  assert.ok((await card.innerText()).includes('生成失败'));
+  assert.equal(await card.locator('summary').filter({hasText:/^更多$/}).count(),0);
+  assert.equal(await card.locator('button').filter({hasText:'导入后台结果'}).count(),0);
+ };
+ mode='failed';await p.locator('#generate').click();await checkFailure('test provider task failure','重新生成');assert.equal(posts.length,3);
+ mode='denied';await p.locator('#generate').click();await checkFailure('invalid test credential','检查设置');assert.equal(posts.length,4);
+ mode='missing';await p.locator('#generate').click();await checkFailure('test submission route missing','检查设置');assert.equal(posts.length,5);
+ await p.waitForFunction(()=>!document.querySelector('#generate').disabled);
+ await p.reload();
+ await checkFailure('test provider task failure','重新生成');await checkFailure('invalid test credential','检查设置');await checkFailure('test submission route missing','检查设置');
+ assert.equal(posts.length,5);
+ const paths=await p.evaluate(async()=>{const {submissionPath,defaults}=await import('./api.js?v=20261129-recovery');return [submissionPath(defaults,false),submissionPath(defaults,true),submissionPath({...defaults,baseUrl:'https://other.invalid'},false),submissionPath({...defaults,requestMode:'direct'},false)];});
  assert.deepEqual(paths,['/v1/images/generations/async','/v1/images/edits/async','/v1/images/generations','/v1/images/generations']);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);
  await p.screenshot({path:'test-results/async-mobile.png',fullPage:true});
- console.log('PASS: old-settings migration, task ID persisted immediately, refresh GET-only auto resume, transient GET retries, queued images never auto-submit, lost POST never falls back/repeats, manual provider-result recovery, server vs transport failure states, async edit routing, custom-provider paths unchanged.');
+ console.log('PASS: task checkpoint persistence and GET-only resume, no automatic submit for queued or unknown results, secondary task import, explicit failure actions across reload, and async/edit route compatibility.');
  await b.close();
 })().catch(e=>{console.error(e);process.exit(1)});

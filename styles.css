@@ -103,6 +103,12 @@
 .gallery-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .gallery-actions .button { min-height: 32px; padding: 5px 9px; }
 
+.image-card .pending-wrap { aspect-ratio: auto; min-height: 144px; }
+.pending-wrap .pending-content { padding: 24px 18px 16px; }
+.result-more { color: #7e6ca3; }
+.result-more summary { padding: 5px; color: inherit; font-size: 10px; white-space: nowrap; }
+.result-more[open] { padding: 0 3px 3px; border-radius: 6px; background: var(--soft); }
+
 @media (min-width: 1051px) {
   .parameter-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

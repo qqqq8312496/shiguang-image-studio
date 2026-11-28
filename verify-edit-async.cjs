@@ -51,7 +51,7 @@ const assert=require('node:assert/strict');
   mode='lost';await page.locator('#generate').click();await page.getByRole('button',{name:'重新生成（可能扣费）'}).waitFor();
   assert.equal(posts.length,2);assert.ok(posts.every(p=>p.path==='/v1/images/edits/async'));
   await page.reload();await ready();assert.equal(posts.length,2);
-  const paths=await page.evaluate(async()=>{const {defaults,submissionPath}=await import('./api.js?v=20261128-route-fix');return [submissionPath({...defaults,requestMode:'direct'},true),submissionPath({...defaults,editPath:'/custom/edit'},true),submissionPath({...defaults,baseUrl:'https://other.invalid'},true),submissionPath({...defaults,requestMode:'async',asyncEditPath:'/custom/edit/jobs'},true)];});
+  const paths=await page.evaluate(async()=>{const {defaults,submissionPath}=await import('./api.js?v=20261129-recovery');return [submissionPath({...defaults,requestMode:'direct'},true),submissionPath({...defaults,editPath:'/custom/edit'},true),submissionPath({...defaults,baseUrl:'https://other.invalid'},true),submissionPath({...defaults,requestMode:'async',asyncEditPath:'/custom/edit/jobs'},true)];});
   assert.deepEqual(paths,['/v1/images/edits','/custom/edit','/v1/images/edits','/custom/edit/jobs']);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);
   console.log('PASS: async multi-image upload preserves original bytes/order/roles, old settings migrate, task ID persists before reload, refresh queries without another POST, uncertain edit submission never falls back/repeats, direct/custom provider settings retained.');

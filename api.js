@@ -78,11 +78,16 @@ export async function timedFetch(url,options,seconds,signal) {
     throw error;
   } finally {clearTimeout(timer);signal?.removeEventListener('abort',stop);}
 }
-async function readPayload(response) {
+export function isRejectedRequest(status) {
+  return status>=400&&status<500&&![408,409,429].includes(status);
+}
+const failedTaskStates=['FAILURE','FAILED','ERROR','CANCELED','CANCELLED'];
+async function readPayload(response,queryingTask=false) {
   const raw=await response.text(); let data;
-  try {data=JSON.parse(raw);} catch {const error=new Error(`HTTP ${response.status}：接口未返回完整 JSON。`);error.httpStatus=response.status;error.outcome='unknown';throw error;}
-  if (!response.ok || data.error) {
-    const msg=typeof data.error==='string'?data.error:(data.error?.message || data.message || response.statusText);
+  try {data=JSON.parse(raw);} catch {const error=new Error(`HTTP ${response.status}：接口未返回完整 JSON。`);error.httpStatus=response.status;error.outcome=isRejectedRequest(response.status)?'failed':'unknown';throw error;}
+  const terminalTask=queryingTask&&failedTaskStates.includes((findValue(data,['status','state'])||'').toUpperCase());
+  if (!response.ok || (data?.error&&!terminalTask)) {
+    const msg=typeof data?.error==='string'?data.error:(data?.error?.message || data?.message || response.statusText);
     const error=new Error(`HTTP ${response.status}：${String(msg).slice(0,400)}`);
     error.httpStatus=response.status;
     error.outcome=[408,409,429].includes(response.status)||response.status>=500?'unknown':'failed';
@@ -91,40 +96,39 @@ async function readPayload(response) {
   return data;
 }
 export async function generateImage({config,key,prompt,refs,size,quality,signal,onStatus,resume=null,onCheckpoint=async()=>{}}) {
-  const headers={Authorization:`Bearer ${key}`};
-  const reserved=['model','prompt','size','quality','n','image','images','image[]'];
-  const extras=Object.fromEntries(Object.entries(config.extra||{}).filter(([k])=>!reserved.includes(k)));
-  const values={...extras,model:config.model,prompt,size,quality,n:1};
-  let body;
-  if(refs.length){body=new FormData();for(const [k,v] of Object.entries(values))body.append(k,typeof v==='object'?JSON.stringify(v):String(v));for(const ref of refs)body.append(config.imageField,ref.blob,ref.name);}
-  else{headers['Content-Type']='application/json';body=JSON.stringify(values);}
-  let payload={}, ref=resume?.ref||null;
+  let payload={}, ref=resume?.ref||null, taskId=resume?.taskId||null;
   if(!resume){
     let path;
     try{path=await resolveSubmissionPath(config,refs.length>0,signal,onStatus);}
     catch(error){
-      if(signal.aborted)throw error;
-      error.message='连接检查阶段：'+error.message+' 尚未提交生图，可以稍后重试。';
+      if(!signal.aborted)error.message='连接检查阶段：'+error.message+' 尚未提交生图，可以稍后重试。';
       error.stage='preflight';error.outcome='failed';throw error;
     }
+    const headers={Authorization:`Bearer ${key}`};
+    const reserved=['model','prompt','size','quality','n','image','images','image[]'];
+    const extras=Object.fromEntries(Object.entries(config.extra||{}).filter(([k])=>!reserved.includes(k)));
+    const values={...extras,model:config.model,prompt,size,quality,n:1};
+    let body;
+    if(refs.length){body=new FormData();for(const [k,v] of Object.entries(values))body.append(k,typeof v==='object'?JSON.stringify(v):String(v));for(const ref of refs)body.append(config.imageField,ref.blob,ref.name);}
+    else{headers['Content-Type']='application/json';body=JSON.stringify(values);}
     onStatus('提交并等待生成结果');
     try{payload=await readPayload(await timedFetch(endpoint(config,path),{method:'POST',headers,body},config.timeout,signal));}
     catch(error){
       if([404,405].includes(error.httpStatus))error.message+=' 接口路径不可用，请在 API 设置中选择自动连接或核对服务商接口路径。';
-      error.message='提交/接收生成结果阶段：'+error.message+(error.outcome==='failed'?' 服务商返回了错误。':' 网页未收到结果，后台可能已完成。请先查后台，或导入后台结果；重新生成可能再次扣费。');
+      error.message='提交/接收生成结果阶段：'+error.message+(error.outcome==='failed'?' 服务商返回了错误。':' 网页尚未收到生成结果。');
       error.stage='submission';throw error;
     }
     ref=imageRef(payload);
   }
   if(!ref){
-    const taskId=resume?.taskId||findValue(payload,['task_id','id']);
+    taskId=taskId||findValue(payload,['task_id','id']);
     if(!taskId){const error=new Error('接口未返回图片或任务 ID。请先查看服务商后台确认结果。');error.stage='submission';error.outcome='unknown';throw error;}
     await onCheckpoint({taskId});
     const deadline=Date.now()+15*60*1000;
     let connectionFailures=0;
     while(Date.now()<deadline){
       onStatus('服务端生成中');await wait(config.pollSeconds*1000,signal);
-      try{payload=await readPayload(await timedFetch(endpoint(config,config.taskPath.replace('{id}',encodeURIComponent(taskId))),{headers:{Authorization:`Bearer ${key}`}},config.timeout,signal));}
+      try{payload=await readPayload(await timedFetch(endpoint(config,config.taskPath.replace('{id}',encodeURIComponent(taskId))),{headers:{Authorization:`Bearer ${key}`}},config.timeout,signal),true);}
       catch(error){
         if(signal.aborted)throw error;
         // Only retry reads of an existing task. A failed POST is never resubmitted.
@@ -133,13 +137,13 @@ export async function generateImage({config,key,prompt,refs,size,quality,signal,
       }
       connectionFailures=0;
       const status=(findValue(payload,['status','state'])||'').toUpperCase();
-      if(['FAILURE','FAILED','ERROR','CANCELED','CANCELLED'].includes(status)){const error=new Error(findValue(payload,['fail_reason','message','error'])||'服务端任务失败。');error.outcome='failed';error.stage='task';throw error;}
+      if(failedTaskStates.includes(status)){const error=new Error(findValue(payload,['fail_reason','message','error'])||'服务端任务失败。');error.outcome='failed';error.stage='task';throw error;}
       ref=imageRef(payload);if(ref)break;
       if(['SUCCESS','SUCCEEDED','COMPLETED','COMPLETE','DONE'].includes(status))throw new Error('任务已结束，但没有返回图片。');
     }
     if(!ref)throw new Error('等待任务超过 15 分钟。请在服务商后台确认结果，避免重复提交。');
   }
-  await onCheckpoint({ref,taskId:resume?.taskId||findValue(payload,['task_id'])||null});
+  await onCheckpoint({ref,taskId:taskId||findValue(payload,['task_id'])||null});
   onStatus('已生成，正在获取原图');
   try{
   let blob;
@@ -153,10 +157,10 @@ export async function generateImage({config,key,prompt,refs,size,quality,signal,
     // Never forward a key to a third-party image host.
     // Signed image URLs usually work without Authorization; avoid an unnecessary CORS preflight.
     let response=await timedFetch(url.href,{},180,signal);
-    if([401,403].includes(response.status)&&url.origin===new URL(config.baseUrl).origin){
+    if(key&&[401,403].includes(response.status)&&url.origin===new URL(config.baseUrl).origin){
       response=await timedFetch(url.href,{headers:{Authorization:`Bearer ${key}`}},180,signal);
     }
-    if(!response.ok)throw new Error(`图片下载失败 HTTP ${response.status}`);
+    if(!response.ok){const error=new Error(`图片下载失败 HTTP ${response.status}`);error.httpStatus=response.status;throw error;}
     blob=await response.blob();
   }
   const signature=new Uint8Array(await blob.slice(0,12).arrayBuffer());

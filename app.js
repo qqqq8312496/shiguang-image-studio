@@ -1,4 +1,4 @@
-import {defaults,endpoint,generateImage,resolveSubmissionPath} from './api.js?v=20261128-route-fix';
+import {defaults,endpoint,generateImage,isRejectedRequest,resolveSubmissionPath} from './api.js?v=20261129-recovery';
 const $=id=>document.getElementById(id);
 let config={...defaults}, key='', refs=[], batches=[], selected='', active=null, submitting=false, directory=null, previewItem=null, db=null;
 const urls=new Map();
@@ -157,9 +157,12 @@ async function loadBatches(){
         item.stage=wasRunning&&!item.recovery?'submission':item.stage;
         item.error=item.recovery?'上次等待已中断，已有任务信息已保存，可以继续获取。':wasRunning?'上次连接已中断，网页未收到结果。请先查服务商后台，避免重复生成。':'上次未完成提交；确认后可手动生成。';
         if(item.recovery&&Date.now()-batch.created<86400000)interruptedToResume.push({batch,id:item.id});
-      }else if(item.status==='error'&&item.stage==='submission'){
-        // Old versions stored every transport failure as "failed".
-        item.status='unknown';
+      }else if(item.stage==='submission'&&!item.recovery&&['error','unknown'].includes(item.status)){
+        // Older records may put the HTTP status in the message rather than its own field.
+        const httpStatus=item.httpStatus||Number(item.error?.match(/\bHTTP\s+([45]\d{2})\b/i)?.[1])||null;
+        if(httpStatus)item.httpStatus=httpStatus;
+        if(isRejectedRequest(httpStatus))item.status='error';
+        else if(httpStatus||/无法读取接口响应|未能收到完整接口响应|等待接口响应超时|网络连接中断/.test(item.error||''))item.status='unknown';
       }
     }
   }
@@ -203,13 +206,14 @@ async function runBatch(batch,onlyIds=null){
       try{
         const result=await generateImage({config:batch.config,key:runKey,prompt:batch.effectivePrompt,refs:batch.refs,size:batch.size,quality:batch.quality,signal:controller.signal,resume:item.recovery||null,onCheckpoint:async checkpoint=>{item.recovery=checkpoint;await storeBatch(batch);},onStatus:s=>{item.label=s;renderGallery();}});
         Object.assign(item,result,{status:'done',name:`shiguang_${new Date(batch.created).toISOString().replace(/[:.]/g,'-')}_${String(item.number).padStart(2,'0')}.${result.blob.type==='image/jpeg'?'jpg':result.blob.type==='image/webp'?'webp':'png'}`});
-        delete item.recovery;delete item.stage;delete item.diagnostic;
+        delete item.recovery;delete item.stage;delete item.diagnostic;delete item.httpStatus;
         if(directory)await saveToDirectory(item).catch(e=>toast(e.message));
       }catch(e){
         if(e.outcome==='failed'&&e.stage==='task')delete item.recovery;
         item.status=item.recovery?'recoverable':e.outcome==='failed'?'error':e.stage==='submission'||controller.signal.aborted?'unknown':'error';
-        item.stage=e.stage||'submission';item.diagnostic=e.diagnostic||null;
-        item.error=String(e.message).split(runKey).join('[hidden]');
+        item.stage=e.stage||'submission';item.diagnostic=e.diagnostic||null;item.httpStatus=e.httpStatus||null;
+        const message=String(e.message);
+        item.error=runKey?message.split(runKey).join('[hidden]'):message;
       }
       await storeBatch(batch);renderGallery();
     }
@@ -224,7 +228,126 @@ $('stop').onclick=()=>{if(active){active.controller.abort();toast('已停止等�
 function currentBatch(){return batches.find(b=>b.id===selected);}
 function visibleItems(){return (selected?batches.filter(b=>b.id===selected):batches).flatMap(b=>b.items.map(i=>({batch:b,item:i})));}
 function render(){const previous=selected;$('batchSelect').replaceChildren();const all=element('option','','所有创作');all.value='';$('batchSelect').append(all);for(const b of batches){const opt=element('option','',`${new Date(b.created).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})} · ${b.prompt.slice(0,18)} · ${b.items.length} 张`);opt.value=b.id;$('batchSelect').append(opt);}$('batchSelect').value=previous;$('generate').disabled=Boolean(active||submitting);$('stop').hidden=!active;$('reuse').disabled=!currentBatch();renderGallery();}
-function renderGallery(){const entries=visibleItems();$('empty').hidden=Boolean(entries.length);$('gallery').replaceChildren();$('exportAll').disabled=!entries.some(e=>e.item.blob);for(const {batch,item}of entries){const card=element('article','image-card');const wrap=element('div','image-wrap');wrap.append(element('span','number',String(item.number).padStart(2,'0')));if(item.blob){const img=element('img');img.src=urlFor(item.blob);img.alt=`生成结果 ${item.number}`;img.loading='lazy';img.draggable=true;img.onclick=()=>showPreview(item);img.ondragstart=e=>{e.dataTransfer.setData('DownloadURL',`${item.blob.type}:${item.name}:${urlFor(item.blob)}`);e.dataTransfer.setData('text/uri-list',urlFor(item.blob));};wrap.append(img);}else{const content=element('div','pending-content');if(item.status==='running')content.append(element('div','spinner'));content.append(element('div','',item.label&&item.status==='running'?item.label:states[item.status]));if(item.error)content.append(element('p','helper',item.error));if(item.diagnostic){const details=element('details','diagnostic');details.append(element('summary','','连接详情'));details.append(element('p','helper',`等待 ${Math.round(item.diagnostic.elapsedMs/1000)} 秒；${item.diagnostic.phase==='response-body'?'已收响应头，响应体中断':'未收到响应头'}；浏览器${item.diagnostic.online?'报告在线':'报告离线'}${item.diagnostic.hidden?'；页面在后台':''}${item.diagnostic.httpStatus?'；HTTP '+item.diagnostic.httpStatus:''}`));content.append(details);}wrap.append(content);}const bottom=element('div','card-bottom');bottom.append(element('span','',item.blob?`${item.width} × ${item.height}`:batch.config.model));const buttons=element('div');const promptButton=element('button','','提示词');promptButton.onclick=()=>showPrompt(batch);buttons.append(promptButton);if(item.blob){for(const [text,action]of [['放大',()=>showPreview(item)],['复制',()=>copyImage(item)],['下载',()=>download(item)]]){const b=element('button','',text);b.onclick=action;buttons.append(b);}}else if(['error','stopped','unknown','recoverable'].includes(item.status)){const b=element('button','',item.recovery?'重新获取图片':item.stage==='submission'?'重新生成（可能扣费）':'重试此张');b.disabled=Boolean(active);b.onclick=()=>{if(!key){openSettings();return;}if(!item.recovery&&item.stage==='submission'&&!confirm('这次将重新提交生图，可能再次扣费。请先确认服务商后台是否已有结果。仍要重新生成吗？'))return;runBatch(batch,[item.id]);};buttons.append(b);const recover=element('button','','恢复后台结果');recover.disabled=Boolean(active);recover.onclick=()=>{recoveryTarget={batch,item};$('recoveryInput').value='';$('recoverResult').showModal();};buttons.append(recover);if(item.recovery?.ref){try{const direct=new URL(item.recovery.ref,batch.config.baseUrl);if(['https:','http:'].includes(direct.protocol)){const a=element('a','text-button','打开原图链接');a.href=direct.href;a.target='_blank';a.rel='noopener noreferrer';buttons.append(a);}}catch{}}}bottom.append(buttons);card.append(wrap,bottom);$('gallery').append(card);}}
+function renderPendingResult(item){
+  const content=element('div','pending-content');
+  if(item.status==='running')content.append(element('div','spinner'));
+  const title=(item.status==='running'&&item.label)||states[item.status];
+  content.append(element('div','',title));
+  if(item.error)content.append(element('p','helper',item.error));
+  if(item.status==='unknown'&&!/查(?:看)?(?:服务商)?后台/.test(item.error||'')){
+    content.append(element('p','helper','请先查看服务商后台，确认这张图是否已经生成。'));
+  }
+  if(item.diagnostic){
+    const {elapsedMs,phase,online,hidden,httpStatus}=item.diagnostic;
+    const parts=[`等待 ${Math.round(elapsedMs/1000)} 秒`,phase==='response-body'?'已收响应头，响应体中断':'未收到响应头',online?'浏览器报告在线':'浏览器报告离线'];
+    if(hidden)parts.push('页面在后台');
+    if(httpStatus)parts.push('HTTP '+httpStatus);
+    const details=element('details','diagnostic');
+    details.append(element('summary','','连接详情'),element('p','helper',parts.join('；')));
+    content.append(details);
+  }
+  return content;
+}
+
+function renderResultActions(buttons,batch,item){
+  const appendButton=(label,action)=>{
+    const button=element('button','',label);
+    button.disabled=Boolean(active||submitting);
+    button.onclick=action;
+    buttons.append(button);
+  };
+  if(item.recovery){
+    let imageURL, sameOrigin=false;
+    if(item.recovery.ref){
+      try{
+        imageURL=new URL(item.recovery.ref,batch.config.baseUrl);
+        sameOrigin=imageURL.origin===new URL(batch.config.baseUrl).origin;
+      }catch{}
+    }
+    appendButton('重新获取图片',()=>{
+      const needsTaskKey=item.recovery.taskId&&!item.recovery.ref;
+      const needsImageKey=sameOrigin&&[401,403].includes(item.httpStatus);
+      if(!key&&(needsTaskKey||needsImageKey)){openSettings();return;}
+      runBatch(batch,[item.id]);
+    });
+    if(imageURL&&['https:','http:'].includes(imageURL.protocol)){
+      const link=element('a','text-button','打开原图链接');
+      link.href=imageURL.href;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      buttons.append(link);
+    }
+    return;
+  }
+  if(item.status==='error'&&item.stage==='submission'&&[401,403,404,405].includes(item.httpStatus)){
+    appendButton('检查设置',openSettings);
+    return;
+  }
+  const unknown=item.status==='unknown';
+  const label=unknown?'重新生成（可能扣费）':item.status==='error'&&item.stage!=='preflight'?'重新生成':'重试此张';
+  appendButton(label,()=>{
+    if(!key){openSettings();return;}
+    if(unknown&&!confirm('请先核对服务商后台。重新提交会发起新的生图请求，可能再次扣费。仍要重新生成吗？'))return;
+    runBatch(batch,[item.id]);
+  });
+  if(unknown){
+    const more=element('details','result-more');
+    const importButton=element('button','','导入后台结果');
+    importButton.disabled=Boolean(active||submitting);
+    importButton.onclick=()=>{
+      recoveryTarget={batch,item};
+      $('recoveryInput').value='';
+      $('recoverResult').showModal();
+    };
+    more.append(element('summary','','更多'),importButton);
+    buttons.append(more);
+  }
+}
+
+function renderGallery(){
+  const entries=visibleItems();
+  $('empty').hidden=Boolean(entries.length);
+  $('gallery').replaceChildren();
+  $('exportAll').disabled=!entries.some(e=>e.item.blob);
+  for(const {batch,item} of entries){
+    const card=element('article','image-card');
+    const wrap=element('div',item.blob?'image-wrap':'image-wrap pending-wrap');
+    wrap.append(element('span','number',String(item.number).padStart(2,'0')));
+    if(item.blob){
+      const img=element('img');
+      img.src=urlFor(item.blob);
+      img.alt=`生成结果 ${item.number}`;
+      img.loading='lazy';
+      img.draggable=true;
+      img.onclick=()=>showPreview(item);
+      img.ondragstart=e=>{
+        e.dataTransfer.setData('DownloadURL',`${item.blob.type}:${item.name}:${urlFor(item.blob)}`);
+        e.dataTransfer.setData('text/uri-list',urlFor(item.blob));
+      };
+      wrap.append(img);
+    }else{
+      wrap.append(renderPendingResult(item));
+    }
+    const bottom=element('div','card-bottom');
+    bottom.append(element('span','',item.blob?`${item.width} × ${item.height}`:batch.config.model));
+    const buttons=element('div');
+    const promptButton=element('button','','提示词');
+    promptButton.onclick=()=>showPrompt(batch);
+    buttons.append(promptButton);
+    if(item.blob){
+      for(const [label,action] of [['放大',()=>showPreview(item)],['复制',()=>copyImage(item)],['下载',()=>download(item)]]){
+        const button=element('button','',label);
+        button.onclick=action;
+        buttons.append(button);
+      }
+    }else if(['error','stopped','unknown','recoverable'].includes(item.status)){
+      renderResultActions(buttons,batch,item);
+    }
+    bottom.append(buttons);
+    card.append(wrap,bottom);
+    $('gallery').append(card);
+  }
+}
 $('batchSelect').onchange=e=>{selected=e.target.value;render();};
 function reuseBatch(b){if(!b)return;$('prompt').value=b.prompt;refs=b.refs.map(r=>({...r}));$('size').value=b.size;$('quality').value=b.quality;$('count').value=b.items.length;$('concurrency').value=b.concurrency;config={...defaults,...structuredClone(b.config)};for(const k of Object.keys(defaults))$(k).value=k==='extra'?JSON.stringify(config[k],null,2):config[k];$('modelLabel').textContent=config.model;updatePrompt();renderRefs();markRatio();$('count').oninput();window.scrollTo({top:0,behavior:'smooth'});toast('已复用本组提示词、参考图及参数');}
 $('reuse').onclick=()=>reuseBatch(currentBatch());
@@ -266,8 +389,7 @@ await restoreDraft();
 await historyReady;render();resumeInterruptedTasks();
 
 $('recoverForm').onsubmit=async e=>{
-  e.preventDefault();if(!recoveryTarget||active)return;
-  if(!key){$('recoverResult').close();openSettings();return;}
+  e.preventDefault();if(!recoveryTarget||active||submitting)return;
   const input=$('recoveryInput').value.trim();let recovery;
   try{
     if(/^https?:/i.test(input)){
@@ -277,7 +399,21 @@ $('recoverForm').onsubmit=async e=>{
       if(!/^[A-Za-z0-9_-]{5,200}$/.test(input))throw new Error('请输入服务商提供的任务 ID 或完整 HTTPS 图片网址。');
       recovery={taskId:input};
     }
-    const {batch,item}=recoveryTarget;item.recovery=recovery;item.status='recoverable';await storeBatch(batch);
-    $('recoverResult').close();await runBatch(batch,[item.id]);
+    const {batch,item}=recoveryTarget;
+    item.recovery=recovery;
+    item.status='recoverable';
+    item.error='';
+    delete item.stage;
+    delete item.diagnostic;
+    delete item.httpStatus;
+    recoveryTarget=null;
+    $('recoverResult').close();
+    if(recovery.taskId&&!key){
+      renderGallery();
+      openSettings();
+      await storeBatch(batch);
+      return;
+    }
+    await runBatch(batch,[item.id]);
   }catch(error){toast(error.message);}
 };
