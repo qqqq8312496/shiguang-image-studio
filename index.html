@@ -4,7 +4,7 @@
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f8f7f4"><meta name="referrer" content="no-referrer">
   <title>拾光 · Image Studio</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='24' fill='%236e59d9'/%3E%3Cpath d='M40 12L47 33L68 40L47 47L40 68L33 47L12 40L33 33Z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261128-route-fix">
+  <link rel="stylesheet" href="styles.css?v=20261128-large-prompt">
 </head>
 <body>
 <header class="topbar"><a class="brand" href="./"><span class="brand-icon">✦</span><span>拾光<small>IMAGE STUDIO</small></span></a><div class="header-note">让想象，有迹可循。</div><button id="settingsOpen" class="button secondary"><span class="status-dot"></span> API 设置 <span class="gear">⚙</span></button></header>
@@ -14,7 +14,7 @@
     <form id="createForm">
       <fieldset id="composerFields" disabled>
       <label class="field-label" for="prompt">画面描述 <span>尽管自由一点</span></label>
-      <div class="prompt-box"><textarea id="prompt" placeholder="想象一个画面……&#10;例如：我家的柯基正认真地写贺卡，真实又可爱。" required maxlength="32000"></textarea><div class="prompt-footer"><span>⌘ / Ctrl + Enter 生成</span><span id="promptCount">0 字</span></div></div>
+      <div class="prompt-box"><textarea id="prompt" rows="16" placeholder="想象一个画面……&#10;例如：我家的柯基正认真地写贺卡，真实又可爱。" required maxlength="32000"></textarea><div class="prompt-footer"><span>⌘ / Ctrl + Enter 生成</span><span id="promptCount">0 字</span></div></div>
       <div class="field-label reference-label">参考图片 <span>添加后自动切换图生图</span></div>
       <div id="references" class="references"></div>
       <label id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="添加参考图片"><input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden><span class="upload-icon">＋</span><strong>拖入图片，或点击上传</strong><small>支持多图 · 也可以直接粘贴图片</small></label>
@@ -50,5 +50,5 @@
 <dialog id="preview"><div class="preview-header"><span id="previewTitle"></span><button type="button" class="icon-button" data-close="preview" aria-label="关闭预览">×</button></div><img id="previewImage" alt="生成结果大图"><div class="preview-actions"><button id="prevImage" class="button secondary" aria-label="上一张">←</button><button id="previewPrompt" class="button secondary" hidden>提示词</button><button id="previewDownload" class="button secondary">下载原图</button><button id="previewCopy" class="button secondary">复制图片</button><button id="previewShare" class="button secondary">分享</button><button id="previewUse" class="button primary">用这张继续创作</button><button id="nextImage" class="button secondary" aria-label="下一张">→</button></div></dialog>
 <dialog id="recoverResult"><form id="recoverForm"><div class="dialog-header"><div><span class="eyebrow">RECOVER RESULT</span><h2>取回后台已生成的图片</h2></div><button type="button" class="icon-button" data-close="recoverResult" aria-label="关闭恢复窗口">×</button></div><p class="helper">从服务商后台复制这张图片的任务 ID（如 task_ 开头）或原图网址。本操作只查询或下载已有结果，不重新生图。</p><label>任务 ID 或图片网址<input id="recoveryInput" autocomplete="off" spellcheck="false" required placeholder="task_… 或 https://…"></label><div class="dialog-footer"><button class="button primary" type="submit">获取已有结果</button></div></form></dialog>
 <dialog id="promptHistory" aria-labelledby="promptHistoryTitle"><div class="dialog-header"><div><span class="eyebrow">CREATIVE NOTES</span><h2 id="promptHistoryTitle">创作提示词</h2></div><button type="button" class="icon-button" data-close="promptHistory" aria-label="关闭提示词">×</button></div><p id="historyPromptMeta" class="prompt-meta"></p><label class="field-label" for="historyPrompt">画面描述<span>来自这组图片的创作记录</span></label><textarea id="historyPrompt" class="history-prompt" rows="7" readonly></textarea><details id="historyPromptDetails" class="prompt-details" hidden><summary>查看包含参考图分工的完整提示词</summary><pre id="historyEffectivePrompt"></pre></details><div class="dialog-footer"><button id="copyHistoryPrompt" type="button" class="button secondary">复制提示词</button><button id="reuseHistoryPrompt" type="button" class="button primary">复用这组创作</button></div></dialog>
-<div id="toasts" class="toasts" aria-live="polite"></div><script type="module" src="app.js?v=20261128-route-fix"></script>
+<div id="toasts" class="toasts" aria-live="polite"></div><script type="module" src="app.js?v=20261128-large-prompt"></script>
 </body></html>

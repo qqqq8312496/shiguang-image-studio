@@ -148,7 +148,20 @@ $('dropzone').ondragleave=()=>$('dropzone').classList.remove('dragover');
 $('dropzone').ondrop=e=>{e.preventDefault();$('dropzone').classList.remove('dragover');addFiles([...e.dataTransfer.files]);};
 document.addEventListener('paste',e=>{if($('settings').open)return;const files=[...(e.clipboardData?.files||[])];if(files.length){e.preventDefault();addFiles(files);}});
 document.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();});document.addEventListener('drop',e=>{if(e.dataTransfer.files.length)e.preventDefault();});
-function updatePrompt(){$('promptCount').textContent=$('prompt').value.length+' 字';}$('prompt').oninput=()=>{updatePrompt();saveDraftText();};
+function resizePrompt(){
+  const prompt=$('prompt');
+  prompt.style.height='auto';
+  prompt.style.height=prompt.scrollHeight+'px';
+}
+function updatePrompt(){$('promptCount').textContent=$('prompt').value.length+' 字';resizePrompt();}
+$('prompt').oninput=()=>{updatePrompt();saveDraftText();};
+// Keep pasted/restored long prompts fully visible when the editor width changes.
+let promptWidth=0;
+const promptResizeObserver=new ResizeObserver(entries=>{
+  const width=entries[0].contentRect.width;
+  if(width!==promptWidth){promptWidth=width;resizePrompt();}
+});
+promptResizeObserver.observe($('prompt'));
 $('count').oninput=()=>{$('countBadge').textContent=$('count').value+' 张';saveDraftText();};
 $('ratios').onclick=e=>{const b=e.target.closest('[data-size]');if(b){$('size').value=b.dataset.size;markRatio();saveDraftText();}};
 function markRatio(){document.querySelectorAll('[data-size]').forEach(b=>{const selected=b.dataset.size===$('size').value;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));});}$('size').oninput=()=>{markRatio();saveDraftText();};
