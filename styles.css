@@ -105,6 +105,28 @@
 
 .image-card .pending-wrap { aspect-ratio: auto; min-height: 144px; }
 .pending-wrap .pending-content { padding: 24px 18px 16px; }
+.image-card .card-delete {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0 0 2px;
+  border: 1px solid #e9e3ee;
+  border-radius: 8px;
+  background: #fffdf9f5;
+  color: #665f76;
+  font-size: 22px;
+  line-height: 1;
+}
+.image-card .card-delete:hover:not(:disabled) {
+  border-color: #ebcdd1;
+  background: #fff0f2;
+  color: #a63e4e;
+}
 .result-more { color: #7e6ca3; }
 .result-more summary { padding: 5px; color: inherit; font-size: 10px; white-space: nowrap; }
 .result-more[open] { padding: 0 3px 3px; border-radius: 6px; background: var(--soft); }

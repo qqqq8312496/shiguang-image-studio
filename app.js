@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id);
 let config={...defaults}, key='', refs=[], batches=[], selected='', active=null, submitting=false, directory=null, previewItem=null, db=null;
 const urls=new Map();
 let interruptedToResume=[], recoveryTarget=null, promptBatch=null;
+let deleting=false;
 const states={queued:'等待生成',running:'正在生成',done:'已完成',error:'生成失败',unknown:'结果待确认',recoverable:'结果待获取',stopped:'已停止'};
 let restoringDraft=true, draftDBPromise=null, draftTextError=false, draftRefsError=false;
 const draftFields=['prompt','size','quality','count','concurrency'];
@@ -168,10 +169,10 @@ async function loadBatches(){
   }
 }
 async function resumeInterruptedTasks(){
-  if(!key||active||submitting)return;
+  if(!key||active||submitting||deleting)return;
   const pending=interruptedToResume;interruptedToResume=[];
   for(const batch of [...new Set(pending.map(x=>x.batch))]){
-    if(active||submitting){interruptedToResume.push(...pending.filter(x=>x.batch===batch));continue;}
+    if(active||submitting||deleting){interruptedToResume.push(...pending.filter(x=>x.batch===batch));continue;}
     const ids=pending.filter(x=>x.batch===batch).map(x=>x.id).filter(id=>batch.items.find(i=>i.id===id)?.recovery);
     if(ids.length)await runBatch(batch,ids);
   }
@@ -194,9 +195,9 @@ $('concurrency').oninput=saveDraftText;
 document.querySelectorAll('[data-idea]').forEach(b=>b.onclick=()=>{$('prompt').value=b.dataset.idea;updatePrompt();saveDraftText();$('prompt').focus();});
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!document.querySelector('dialog[open]')&&!typographyPanel.open&&!active){$('createForm').requestSubmit();}if($('preview').open&&!$('promptHistory').open){if(e.key==='ArrowLeft')movePreview(-1);if(e.key==='ArrowRight')movePreview(1);}});
 function effectivePrompt(prompt,inputs){const notes=[];inputs.forEach((ref,i)=>{if(ref.role==='background')notes.push(`第 ${i+1} 张为唯一背景参考，保持房间、家具布局、透视和光线；其他图片的背景不要混入。`);if(ref.role==='subject')notes.push(`第 ${i+1} 张仅用于主体外观与身份细节参考。`);if(ref.role==='style')notes.push(`第 ${i+1} 张仅用于风格参考。`);});return prompt+(notes.length?'\n\n参考图片分工：\n'+notes.join('\n'):'');}
-$('createForm').onsubmit=async e=>{e.preventDefault();if(active||submitting)return;if(!key){toast('先填写 API Key，就可以开始创作');openSettings();return;}const prompt=$('prompt').value.trim();if(!prompt)return;submitting=true;$('generate').disabled=true;const count=Number($('count').value);const batch={id:crypto.randomUUID(),created:Date.now(),prompt,refs:refs.map(r=>({...r})),config:structuredClone(config),size:$('size').value.trim(),quality:$('quality').value,concurrency:Number($('concurrency').value),items:Array.from({length:count},(_,i)=>({id:crypto.randomUUID(),number:i+1,status:'queued'}))};batch.effectivePrompt=effectivePrompt(prompt,batch.refs);batches.unshift(batch);selected=batch.id;await storeBatch(batch);submitting=false;runBatch(batch);};
+$('createForm').onsubmit=async e=>{e.preventDefault();if(active||submitting||deleting)return;if(!key){toast('先填写 API Key，就可以开始创作');openSettings();return;}const prompt=$('prompt').value.trim();if(!prompt)return;submitting=true;$('generate').disabled=true;const count=Number($('count').value);const batch={id:crypto.randomUUID(),created:Date.now(),prompt,refs:refs.map(r=>({...r})),config:structuredClone(config),size:$('size').value.trim(),quality:$('quality').value,concurrency:Number($('concurrency').value),items:Array.from({length:count},(_,i)=>({id:crypto.randomUUID(),number:i+1,status:'queued'}))};batch.effectivePrompt=effectivePrompt(prompt,batch.refs);batches.unshift(batch);selected=batch.id;await storeBatch(batch);submitting=false;runBatch(batch);};
 async function runBatch(batch,onlyIds=null){
-  if(active)return;
+  if(active||submitting||deleting)return;
   const controller=new AbortController();active={batch,controller};const runKey=key;
   const queue=batch.items.filter(i=>onlyIds?onlyIds.includes(i.id):i.status==='queued');
   queue.forEach(i=>{i.status='queued';i.error='';});render();let cursor=0;
@@ -227,7 +228,55 @@ async function runBatch(batch,onlyIds=null){
 $('stop').onclick=()=>{if(active){active.controller.abort();toast('已停止等待和后续提交；已提交任务可能仍在服务端生成并计费。');}};
 function currentBatch(){return batches.find(b=>b.id===selected);}
 function visibleItems(){return (selected?batches.filter(b=>b.id===selected):batches).flatMap(b=>b.items.map(i=>({batch:b,item:i})));}
-function render(){const previous=selected;$('batchSelect').replaceChildren();const all=element('option','','所有创作');all.value='';$('batchSelect').append(all);for(const b of batches){const opt=element('option','',`${new Date(b.created).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})} · ${b.prompt.slice(0,18)} · ${b.items.length} 张`);opt.value=b.id;$('batchSelect').append(opt);}$('batchSelect').value=previous;$('generate').disabled=Boolean(active||submitting);$('stop').hidden=!active;$('reuse').disabled=!currentBatch();renderGallery();}
+
+async function deleteResult(batch,item){
+  if(active?.batch===batch||submitting||deleting||!batch.items.includes(item))return;
+  if(item.blob&&!confirm('删除这张图片及其在此浏览器中的历史记录？'))return;
+  deleting=true;
+  render();
+  try{
+    if(db){
+      await new Promise((resolve,reject)=>{
+        const transaction=db.transaction('batches','readwrite');
+        const store=transaction.objectStore('batches');
+        const request=store.get(batch.id);
+        request.onsuccess=()=>{
+          if(!request.result)return;
+          const stored=request.result;
+          stored.items=stored.items.filter(entry=>entry.id!==item.id);
+          if(stored.items.length)store.put(stored);
+          else store.delete(batch.id);
+        };
+        transaction.oncomplete=resolve;
+        transaction.onabort=()=>reject(transaction.error);
+      });
+    }
+    batch.items=batch.items.filter(entry=>entry.id!==item.id);
+    interruptedToResume=interruptedToResume.filter(entry=>entry.batch!==batch||entry.id!==item.id);
+    if(!batch.items.length){
+      batches=batches.filter(entry=>entry!==batch);
+      if(selected===batch.id)selected='';
+    }
+    if(previewItem===item){
+      previewItem=null;
+      $('previewImage').removeAttribute('src');
+    }
+    if(recoveryTarget?.item===item)recoveryTarget=null;
+    const blob=item.blob;
+    if(blob&&urls.has(blob)&&!refs.some(ref=>ref.blob===blob)&&!batches.some(entry=>entry.refs?.some(ref=>ref.blob===blob)||entry.items.some(result=>result.blob===blob))){
+      URL.revokeObjectURL(urls.get(blob));
+      urls.delete(blob);
+    }
+    toast(item.blob?'已删除图片':'已删除卡片');
+  }catch{
+    toast('删除未完成，请稍后重试。');
+  }finally{
+    deleting=false;
+    render();
+    resumeInterruptedTasks();
+  }
+}
+function render(){const previous=selected;$('batchSelect').replaceChildren();const all=element('option','','所有创作');all.value='';$('batchSelect').append(all);for(const b of batches){const opt=element('option','',`${new Date(b.created).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})} · ${b.prompt.slice(0,18)} · ${b.items.length} 张`);opt.value=b.id;$('batchSelect').append(opt);}$('batchSelect').value=previous;$('generate').disabled=Boolean(active||submitting||deleting);$('stop').hidden=!active;$('reuse').disabled=!currentBatch();renderGallery();}
 function renderPendingResult(item){
   const content=element('div','pending-content');
   if(item.status==='running')content.append(element('div','spinner'));
@@ -252,7 +301,7 @@ function renderPendingResult(item){
 function renderResultActions(buttons,batch,item){
   const appendButton=(label,action)=>{
     const button=element('button','',label);
-    button.disabled=Boolean(active||submitting);
+    button.disabled=Boolean(active||submitting||deleting);
     button.onclick=action;
     buttons.append(button);
   };
@@ -293,7 +342,7 @@ function renderResultActions(buttons,batch,item){
   if(unknown){
     const more=element('details','result-more');
     const importButton=element('button','','导入后台结果');
-    importButton.disabled=Boolean(active||submitting);
+    importButton.disabled=Boolean(active||submitting||deleting);
     importButton.onclick=()=>{
       recoveryTarget={batch,item};
       $('recoveryInput').value='';
@@ -313,6 +362,14 @@ function renderGallery(){
     const card=element('article','image-card');
     const wrap=element('div',item.blob?'image-wrap':'image-wrap pending-wrap');
     wrap.append(element('span','number',String(item.number).padStart(2,'0')));
+    const deleteButton=element('button','card-delete','×');
+    deleteButton.type='button';
+    const batchRunning=active?.batch===batch;
+    deleteButton.disabled=batchRunning||submitting||deleting;
+    deleteButton.title=batchRunning?'本组任务结束后可删除':item.blob?'删除图片':'删除卡片';
+    deleteButton.setAttribute('aria-label',item.blob?'删除图片':'删除卡片');
+    deleteButton.onclick=()=>deleteResult(batch,item);
+    wrap.append(deleteButton);
     if(item.blob){
       const img=element('img');
       img.src=urlFor(item.blob);
@@ -389,7 +446,7 @@ await restoreDraft();
 await historyReady;render();resumeInterruptedTasks();
 
 $('recoverForm').onsubmit=async e=>{
-  e.preventDefault();if(!recoveryTarget||active||submitting)return;
+  e.preventDefault();if(!recoveryTarget||active||submitting||deleting)return;
   const input=$('recoveryInput').value.trim();let recovery;
   try{
     if(/^https?:/i.test(input)){
