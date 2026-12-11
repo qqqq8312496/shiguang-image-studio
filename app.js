@@ -6,7 +6,7 @@ import {
   isRejectedRequest,
   normalizeSize,
   resolveSubmissionPath,
-} from './api.js?v=20261211-studio2';
+} from './api.js?v=20261211-studio3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,6 +37,8 @@ const STORAGE_KEYS = {
   apiKeys: 'shiguang.apiKeys',
   theme: 'shiguang.theme',
   compressRefs: 'shiguang.compressRefs',
+  galleryView: 'shiguang.galleryView',
+  galleryDensity: 'shiguang.galleryDensity',
 };
 
 let profiles = [];
@@ -52,6 +54,8 @@ let refs = [];
 let batches = [];
 let selected = '';
 let searchQuery = '';
+let galleryView = 'grid';
+let galleryDensity = 'normal';
 let active = null;
 let submitting = false;
 let deleting = false;
@@ -99,6 +103,54 @@ try {
 $('themeToggle').onclick = () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   applyTheme(next, true);
+};
+
+/* ---------------- Gallery View & Density ---------------- */
+
+function applyGalleryPreferences(view, density, persist = false) {
+  galleryView = view === 'grouped' ? 'grouped' : 'grid';
+  galleryDensity = ['compact', 'normal', 'large'].includes(density) ? density : 'normal';
+  $('gallery').dataset.density = galleryDensity;
+
+  for (const btn of $('viewSwitch').querySelectorAll('button[data-view]')) {
+    const activeView = btn.dataset.view === galleryView;
+    btn.classList.toggle('active', activeView);
+    btn.setAttribute('aria-pressed', String(activeView));
+  }
+  for (const btn of $('densitySwitch').querySelectorAll('button[data-density]')) {
+    const activeDensity = btn.dataset.density === galleryDensity;
+    btn.classList.toggle('active', activeDensity);
+    btn.setAttribute('aria-pressed', String(activeDensity));
+  }
+
+  if (persist) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.galleryView, galleryView);
+      localStorage.setItem(STORAGE_KEYS.galleryDensity, galleryDensity);
+    } catch {}
+  }
+}
+
+try {
+  applyGalleryPreferences(
+    localStorage.getItem(STORAGE_KEYS.galleryView) || 'grid',
+    localStorage.getItem(STORAGE_KEYS.galleryDensity) || 'normal'
+  );
+} catch {
+  applyGalleryPreferences('grid', 'normal');
+}
+
+$('viewSwitch').onclick = (e) => {
+  const btn = e.target.closest('button[data-view]');
+  if (!btn || btn.dataset.view === galleryView) return;
+  applyGalleryPreferences(btn.dataset.view, galleryDensity, true);
+  renderGallery();
+};
+
+$('densitySwitch').onclick = (e) => {
+  const btn = e.target.closest('button[data-density]');
+  if (!btn || btn.dataset.density === galleryDensity) return;
+  applyGalleryPreferences(galleryView, btn.dataset.density, true);
 };
 
 /* ---------------- Utilities ---------------- */
@@ -1722,7 +1774,7 @@ function renderResultActions(buttons, batch, item) {
   }
 }
 
-function buildCardElement(batch, item) {
+function buildCardElement(batch, item, isFlat = false) {
   const card = element('article', 'image-card');
   card.dataset.batchId = batch.id;
   card.dataset.itemId = item.id;
@@ -1734,7 +1786,16 @@ function buildCardElement(batch, item) {
     wrap.style.setProperty('--card-ratio', parseAspectRatio(batch.size).ratio);
   }
 
-  wrap.append(element('span', 'number', String(item.number).padStart(2, '0')));
+  const numStr = String(item.number).padStart(2, '0');
+  const badgeText = isFlat
+    ? `${new Date(batch.created).toLocaleString('zh-CN', {
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })} · ${numStr}`
+    : numStr;
+  wrap.append(element('span', 'number', badgeText));
 
   const deleteButton = element('button', 'card-delete', '×');
   deleteButton.type = 'button';
@@ -1809,7 +1870,8 @@ function refreshCard(batch, item) {
     renderGallery();
     return;
   }
-  existing.replaceWith(buildCardElement(batch, item));
+  const isFlat = galleryView === 'grid' && !selected;
+  existing.replaceWith(buildCardElement(batch, item, isFlat));
 }
 
 function renderGallery() {
@@ -1818,9 +1880,11 @@ function renderGallery() {
 
   $('empty').hidden = Boolean(entries.length || batches.length);
   $('gallery').replaceChildren();
+  $('gallery').dataset.density = galleryDensity;
   $('exportAll').disabled = !entries.some((e) => e.item.blob);
 
   if (!entries.length && batches.length) {
+    $('gallery').classList.remove('grouped-view');
     const noMatch = element('div', 'empty-state');
     noMatch.append(
       element('h3', '', '没有匹配的创作记录'),
@@ -1830,8 +1894,22 @@ function renderGallery() {
     return;
   }
 
+  const isFlat = galleryView === 'grid' && !selected;
+  $('gallery').classList.toggle('grouped-view', !isFlat && !selected);
+
+  if (isFlat) {
+    const flatGrid = element('div', 'flat-gallery-grid');
+    for (const { batch, item } of entries) {
+      flatGrid.append(buildCardElement(batch, item, true));
+    }
+    $('gallery').append(flatGrid);
+    return;
+  }
+
   for (const batch of visibleBatchList) {
     const group = element('section', 'batch-group');
+    group.dataset.sizeClass = !selected && batch.items.length <= 2 ? 'compact' : 'wide';
+
     const header = element('div', 'batch-group-header');
     const meta = element('div', 'batch-group-meta');
     const timeText = new Date(batch.created).toLocaleString('zh-CN', {
@@ -1861,8 +1939,9 @@ function renderGallery() {
 
     const grid = element('div', 'batch-grid');
     grid.dataset.orientation = parseAspectRatio(batch.size).orientation;
+    grid.dataset.count = String(batch.items.length);
     for (const item of batch.items) {
-      grid.append(buildCardElement(batch, item));
+      grid.append(buildCardElement(batch, item, false));
     }
     group.append(grid);
     $('gallery').append(group);

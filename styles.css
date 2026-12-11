@@ -24,7 +24,7 @@
   --topbar-height: 60px;
   --pane-padding: 20px;
   --pane-top: 16px;
-  --workspace-width: 1840px;
+  --workspace-width: 2040px;
   --prompt-height: clamp(220px, calc(100vh - 460px), 460px);
   --prompt-height: clamp(220px, calc(100svh - 460px), 460px);
   font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
@@ -822,6 +822,39 @@ details textarea {
   padding: 6px 11px;
 }
 
+.segmented-control {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  gap: 2px;
+}
+
+.segmented-control button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.segmented-control button:hover {
+  color: var(--ink);
+}
+
+.segmented-control button.active {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
 .save-dir {
   font-size: 11px;
   color: var(--ink-secondary);
@@ -1018,6 +1051,30 @@ details textarea {
   display: flex;
   flex-direction: column;
   gap: 24px;
+  --card-min-width: 260px;
+}
+
+.gallery[data-density="compact"] {
+  --card-min-width: 210px;
+}
+
+.gallery[data-density="normal"] {
+  --card-min-width: 260px;
+}
+
+.gallery[data-density="large"] {
+  --card-min-width: 340px;
+}
+
+.gallery[data-density="compact"] .card-model-tag {
+  max-width: 84px;
+}
+
+.flat-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min-width, 260px), 1fr));
+  gap: 16px;
+  align-items: start;
 }
 
 .batch-group {
@@ -1044,7 +1101,7 @@ details textarea {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1 1 240px;
+  flex: 1 1 200px;
 }
 
 .batch-time {
@@ -1087,13 +1144,13 @@ details textarea {
 
 .batch-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min-width, 260px), 1fr));
   gap: 16px;
   align-items: start;
 }
 
 .batch-grid[data-orientation="landscape"] {
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(max(var(--card-min-width, 260px), 320px), 1fr));
 }
 
 /* Image Cards — Zero Grey Bars, Proportional Framing */
@@ -1295,16 +1352,9 @@ details textarea {
   color: var(--accent);
 }
 
-.card-retry-controls {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-}
-
 .card-profile-select {
   width: auto;
-  max-width: 170px;
+  max-width: 100%;
   margin: 0;
   padding: 4px 7px;
   height: 27px;
@@ -1313,6 +1363,14 @@ details textarea {
   border: 1px solid var(--line-strong);
   background: var(--surface-2);
   color: var(--ink);
+}
+
+.card-retry-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
 }
 
 .card-retry-btn {
@@ -1689,12 +1747,33 @@ details textarea {
   }
 }
 
+@media (min-width: 1200px) {
+  .gallery.grouped-view {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .gallery.grouped-view .batch-group[data-size-class="wide"] {
+    grid-column: 1 / -1;
+  }
+  .gallery.grouped-view .batch-group[data-size-class="compact"] {
+    min-width: 0;
+  }
+  .gallery.grouped-view .batch-group[data-size-class="compact"] .batch-snippet {
+    max-width: 220px;
+  }
+  .gallery.grouped-view .batch-group[data-size-class="compact"] .batch-grid[data-count="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gallery.grouped-view .batch-group[data-size-class="compact"] .batch-grid[data-count="1"] {
+    grid-template-columns: minmax(220px, 340px);
+  }
+}
+
 @media (min-width: 1500px) {
   .workspace {
     grid-template-columns: 460px minmax(0, 1fr);
-  }
-  .batch-grid {
-    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
   }
 }
 
@@ -1764,8 +1843,21 @@ details textarea {
     padding: 6px 9px;
   }
   .batch-grid,
-  .batch-grid[data-orientation="landscape"] {
+  .batch-grid[data-orientation="landscape"],
+  .flat-gallery-grid {
     grid-template-columns: 1fr;
+  }
+  .gallery[data-density="compact"] .flat-gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .gallery[data-density="compact"] .card-bottom {
+    padding: 8px;
+    font-size: 10px;
+  }
+  .gallery[data-density="compact"] .card-bottom button {
+    padding: 4px 5px;
+    font-size: 10px;
   }
   .gallery-footer {
     flex-direction: column;

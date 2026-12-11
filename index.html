@@ -7,7 +7,7 @@
   <meta name="referrer" content="no-referrer">
   <title>拾光 · Image Studio</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='24' fill='%236c56d5'/%3E%3Cpath d='M40 12L47 33L68 40L47 47L40 68L33 47L12 40L33 33Z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261211-studio2">
+  <link rel="stylesheet" href="styles.css?v=20261211-studio3">
 </head>
 <body>
 <header class="topbar">
@@ -145,6 +145,15 @@
         <input id="historySearch" type="search" class="history-search" placeholder="搜索提示词 / 模型…" aria-label="搜索历史创作">
       </div>
       <div class="gallery-actions">
+        <div id="viewSwitch" class="segmented-control" role="group" aria-label="画廊视图">
+          <button type="button" id="viewGrid" class="active" data-view="grid" aria-pressed="true">⊞ 满铺</button>
+          <button type="button" id="viewGrouped" data-view="grouped" aria-pressed="false">☰ 分组</button>
+        </div>
+        <div id="densitySwitch" class="segmented-control" role="group" aria-label="卡片密度">
+          <button type="button" id="densityCompact" data-density="compact" aria-pressed="false">紧凑</button>
+          <button type="button" id="densityNormal" class="active" data-density="normal" aria-pressed="true">适中</button>
+          <button type="button" id="densityLarge" data-density="large" aria-pressed="false">大图</button>
+        </div>
         <button id="reuse" type="button" class="button secondary">复用本组</button>
         <button id="deleteBatch" type="button" class="button secondary danger-ghost" hidden>删除本组</button>
         <button id="pickDir" type="button" class="button secondary">选择保存目录</button>
@@ -332,6 +341,6 @@
 </dialog>
 
 <div id="toasts" class="toasts" aria-live="polite"></div>
-<script type="module" src="app.js?v=20261211-studio2"></script>
+<script type="module" src="app.js?v=20261211-studio3"></script>
 </body>
 </html>

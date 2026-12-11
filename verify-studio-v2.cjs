@@ -223,29 +223,56 @@ async function makePng(page, width, height, color) {
     });
     assert.equal(blobCount, 2, 'Identical reference images across batches should be SHA-256 deduplicated');
 
-    // Switch to "所有创作" and capture Light/Dark Desktop & Mobile screenshots
+    // Switch to "所有创作" (Flat Grid by default) and capture wide Desktop (1920px) + Mobile screenshots
+    await page.setViewportSize({ width: 1920, height: 1080 });
     await page.locator('#batchSelect').selectOption('');
     await page.locator('.reference .ref-delete').first().click();
     await page.locator('.reference .ref-delete').first().click();
 
-    await page.screenshot({ path: 'test-results/v2-desktop-light.png', fullPage: true });
+    assert.equal(await page.locator('.flat-gallery-grid').count(), 1);
+    assert.equal(await page.locator('.batch-group').count(), 0);
+
+    await page.screenshot({ path: 'test-results/v3-desktop-grid-light.png', fullPage: true });
     await page.locator('#themeToggle').click();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
-    await page.screenshot({ path: 'test-results/v2-desktop-dark.png', fullPage: true });
+    await page.screenshot({ path: 'test-results/v3-desktop-grid-dark.png', fullPage: true });
+
+    // Switch to Grouped View and verify compact 2-image batches sit side-by-side in 2 columns!
+    await page.locator('#viewGrouped').click();
+    assert.equal(await page.locator('.batch-group').count(), 2);
+    const groupBoxes = await page
+      .locator('.batch-group')
+      .evaluateAll((els) => els.map((el) => el.getBoundingClientRect()));
+    assert.ok(
+      Math.abs(groupBoxes[0].top - groupBoxes[1].top) < 10 && groupBoxes[1].left > groupBoxes[0].left,
+      `Compact 2-image batches should sit side-by-side on wide screen: ${JSON.stringify(groupBoxes)}`
+    );
+    await page.screenshot({ path: 'test-results/v3-desktop-grouped-dark.png', fullPage: true });
+
+    // Test density switch & persistence
+    await page.locator('#viewGrid').click();
+    await page.locator('#densityCompact').click();
+    assert.equal(await page.locator('#gallery').getAttribute('data-density'), 'compact');
 
     // Mobile screenshots & overflow check
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: 'test-results/v2-mobile-dark.png', fullPage: true });
+    await page.screenshot({ path: 'test-results/v3-mobile-compact-dark.png', fullPage: true });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.locator('#densityNormal').click();
     await page.locator('#themeToggle').click();
-    await page.screenshot({ path: 'test-results/v2-mobile-light.png', fullPage: true });
+    await page.screenshot({ path: 'test-results/v3-mobile-light.png', fullPage: true });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 
-    // Reload preserves dark/light theme and history
+    // Reload preserves dark/light theme, view mode, and density
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.locator('#themeToggle').click();
+    await page.locator('#viewGrouped').click();
+    await page.locator('#densityLarge').click();
     await page.reload();
     await page.waitForFunction(() => !document.querySelector('#composerFields').disabled);
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+    assert.equal(await page.locator('#gallery').getAttribute('data-density'), 'large');
+    assert.equal(await page.locator('.batch-group').count(), 2);
 
     // 6. History search & Delete batch
     await page.locator('#historySearch').fill('没有的关键词XYZ');
@@ -272,7 +299,7 @@ async function makePng(page, width, height, color) {
         normalizeSize,
         resolveSubmissionPath,
         submissionPath,
-      } = await import('./api.js?v=20261211-studio2');
+      } = await import('./api.js?v=20261211-studio3');
 
       const noWww = submissionPath({ ...defaults, baseUrl: 'https://kuaiaiapi.com' }, false);
       const probe422 = await resolveSubmissionPath(
