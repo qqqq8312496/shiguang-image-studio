@@ -6,7 +6,7 @@ import {
   isRejectedRequest,
   normalizeSize,
   resolveSubmissionPath,
-} from './api.js?v=20261211-studio3';
+} from './api.js?v=20261211-studio4';
 
 const $ = (id) => document.getElementById(id);
 
@@ -38,7 +38,8 @@ const STORAGE_KEYS = {
   theme: 'shiguang.theme',
   compressRefs: 'shiguang.compressRefs',
   galleryView: 'shiguang.galleryView',
-  galleryDensity: 'shiguang.galleryDensity',
+  desktopCols: 'shiguang.desktopCols',
+  mobileCols: 'shiguang.mobileCols',
 };
 
 let profiles = [];
@@ -55,7 +56,9 @@ let batches = [];
 let selected = '';
 let searchQuery = '';
 let galleryView = 'grid';
-let galleryDensity = 'normal';
+let desktopCols = null;
+let mobileCols = null;
+let lastLayoutKey = '';
 let active = null;
 let submitting = false;
 let deleting = false;
@@ -105,53 +108,147 @@ $('themeToggle').onclick = () => {
   applyTheme(next, true);
 };
 
-/* ---------------- Gallery View & Density ---------------- */
+/* ---------------- Gallery View, Zoom & Masonry Layout ---------------- */
 
-function applyGalleryPreferences(view, density, persist = false) {
+function readSavedColCount(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 1 && n <= 12 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function computeGalleryLayout() {
+  const isMobile = window.innerWidth <= 700;
+  const resultsPane = $('resultsPane');
+  const gallery = $('gallery');
+  const fallbackWidth = Math.max(
+    280,
+    isMobile
+      ? window.innerWidth - 28
+      : window.innerWidth - (window.innerWidth >= 1500 ? 500 : window.innerWidth > 1050 ? 480 : 380)
+  );
+  const rawWidth =
+    (gallery && gallery.clientWidth > 0 ? gallery.clientWidth : 0) ||
+    (resultsPane && resultsPane.clientWidth > 0 ? resultsPane.clientWidth - (isMobile ? 28 : 40) : 0) ||
+    fallbackWidth;
+  const width = Math.max(260, rawWidth);
+
+  const minCols = isMobile ? 1 : width < 560 ? 1 : 2;
+  const maxCols = isMobile
+    ? 3
+    : Math.max(minCols + 1, Math.min(8, Math.floor((width + 12) / 155)));
+  const defaultCols = isMobile
+    ? 1
+    : Math.max(minCols, Math.min(maxCols, Math.round((width + 16) / 270)));
+
+  const saved = isMobile ? mobileCols : desktopCols;
+  const cols = saved !== null ? Math.max(minCols, Math.min(maxCols, saved)) : defaultCols;
+  const gap = cols >= 7 || (isMobile && cols >= 2) ? 10 : 16;
+  const cardWidth = (width - gap * (cols - 1)) / cols;
+  const tier = cardWidth >= 230 ? 'full' : cardWidth >= 175 ? 'compact' : 'dense';
+
+  return { cols, minCols, maxCols, defaultCols, gap, cardWidth, tier, isMobile };
+}
+
+function updateZoomControls(layout) {
+  const gallery = $('gallery');
+  gallery.style.setProperty('--masonry-cols', String(layout.cols));
+  gallery.style.setProperty('--gallery-gap', `${layout.gap}px`);
+  gallery.dataset.cardTier = layout.tier;
+  gallery.dataset.groupedCols = layout.cols <= 3 ? '1' : layout.cols >= 6 ? '3' : '2';
+
+  $('zoomReset').textContent = `${layout.cols}列`;
+  $('zoomOut').disabled = layout.cols >= layout.maxCols;
+  $('zoomIn').disabled = layout.cols <= layout.minCols;
+  lastLayoutKey = `${layout.cols}:${layout.tier}:${layout.isMobile}`;
+}
+
+function applyGalleryView(view, persist = false) {
   galleryView = view === 'grouped' ? 'grouped' : 'grid';
-  galleryDensity = ['compact', 'normal', 'large'].includes(density) ? density : 'normal';
-  $('gallery').dataset.density = galleryDensity;
-
   for (const btn of $('viewSwitch').querySelectorAll('button[data-view]')) {
     const activeView = btn.dataset.view === galleryView;
     btn.classList.toggle('active', activeView);
     btn.setAttribute('aria-pressed', String(activeView));
   }
-  for (const btn of $('densitySwitch').querySelectorAll('button[data-density]')) {
-    const activeDensity = btn.dataset.density === galleryDensity;
-    btn.classList.toggle('active', activeDensity);
-    btn.setAttribute('aria-pressed', String(activeDensity));
-  }
-
   if (persist) {
     try {
       localStorage.setItem(STORAGE_KEYS.galleryView, galleryView);
-      localStorage.setItem(STORAGE_KEYS.galleryDensity, galleryDensity);
     } catch {}
   }
 }
 
-try {
-  applyGalleryPreferences(
-    localStorage.getItem(STORAGE_KEYS.galleryView) || 'grid',
-    localStorage.getItem(STORAGE_KEYS.galleryDensity) || 'normal'
-  );
-} catch {
-  applyGalleryPreferences('grid', 'normal');
+function setZoomCols(nextCols) {
+  const layout = computeGalleryLayout();
+  const clamped = nextCols === null ? null : Math.max(layout.minCols, Math.min(layout.maxCols, nextCols));
+  if (layout.isMobile) {
+    mobileCols = clamped;
+    try {
+      if (clamped === null) localStorage.removeItem(STORAGE_KEYS.mobileCols);
+      else localStorage.setItem(STORAGE_KEYS.mobileCols, String(clamped));
+    } catch {}
+  } else {
+    desktopCols = clamped;
+    try {
+      if (clamped === null) localStorage.removeItem(STORAGE_KEYS.desktopCols);
+      else localStorage.setItem(STORAGE_KEYS.desktopCols, String(clamped));
+    } catch {}
+  }
+  renderGallery();
 }
+
+desktopCols = readSavedColCount(STORAGE_KEYS.desktopCols);
+mobileCols = readSavedColCount(STORAGE_KEYS.mobileCols);
+try {
+  applyGalleryView(localStorage.getItem(STORAGE_KEYS.galleryView) || 'grid');
+} catch {
+  applyGalleryView('grid');
+}
+updateZoomControls(computeGalleryLayout());
 
 $('viewSwitch').onclick = (e) => {
   const btn = e.target.closest('button[data-view]');
   if (!btn || btn.dataset.view === galleryView) return;
-  applyGalleryPreferences(btn.dataset.view, galleryDensity, true);
+  applyGalleryView(btn.dataset.view, true);
   renderGallery();
 };
 
-$('densitySwitch').onclick = (e) => {
-  const btn = e.target.closest('button[data-density]');
-  if (!btn || btn.dataset.density === galleryDensity) return;
-  applyGalleryPreferences(galleryView, btn.dataset.density, true);
+$('zoomOut').onclick = () => {
+  const layout = computeGalleryLayout();
+  if (layout.cols < layout.maxCols) setZoomCols(layout.cols + 1);
 };
+
+$('zoomIn').onclick = () => {
+  const layout = computeGalleryLayout();
+  if (layout.cols > layout.minCols) setZoomCols(layout.cols - 1);
+};
+
+$('zoomReset').onclick = () => {
+  setZoomCols(null);
+};
+
+function syncResponsiveGallery() {
+  const layout = computeGalleryLayout();
+  const nextKey = `${layout.cols}:${layout.tier}:${layout.isMobile}`;
+  if (nextKey !== lastLayoutKey) {
+    renderGallery();
+  }
+}
+
+window.addEventListener('resize', syncResponsiveGallery);
+if (typeof ResizeObserver !== 'undefined') {
+  let resizeFrame = 0;
+  const ro = new ResizeObserver(() => {
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      syncResponsiveGallery();
+    });
+  });
+  ro.observe($('resultsPane'));
+}
 
 /* ---------------- Utilities ---------------- */
 
@@ -1775,7 +1872,7 @@ function renderResultActions(buttons, batch, item) {
 }
 
 function buildCardElement(batch, item, isFlat = false) {
-  const card = element('article', 'image-card');
+  const card = element('article', item.blob ? 'image-card has-image' : 'image-card');
   card.dataset.batchId = batch.id;
   card.dataset.itemId = item.id;
 
@@ -1874,13 +1971,22 @@ function refreshCard(batch, item) {
   existing.replaceWith(buildCardElement(batch, item, isFlat));
 }
 
+function estimateCardHeight(batch, item, layout) {
+  const footerHeight = layout.tier === 'dense' ? 34 : layout.tier === 'compact' ? 54 : 74;
+  if (item.blob && item.width && item.height) {
+    return layout.cardWidth * (item.height / item.width) + footerHeight;
+  }
+  return 210 + footerHeight;
+}
+
 function renderGallery() {
   const visibleBatchList = matchingBatches();
   const entries = visibleBatchList.flatMap((b) => b.items.map((i) => ({ batch: b, item: i })));
 
   $('empty').hidden = Boolean(entries.length || batches.length);
   $('gallery').replaceChildren();
-  $('gallery').dataset.density = galleryDensity;
+  const layout = computeGalleryLayout();
+  updateZoomControls(layout);
   $('exportAll').disabled = !entries.some((e) => e.item.blob);
 
   if (!entries.length && batches.length) {
@@ -1898,11 +2004,25 @@ function renderGallery() {
   $('gallery').classList.toggle('grouped-view', !isFlat && !selected);
 
   if (isFlat) {
-    const flatGrid = element('div', 'flat-gallery-grid');
+    const masonry = element('div', 'masonry-grid');
+    const colCount = layout.cols;
+    const colEls = Array.from({ length: colCount }, () => {
+      const col = element('div', 'masonry-col');
+      masonry.append(col);
+      return col;
+    });
+    const colHeights = new Array(colCount).fill(0);
+
     for (const { batch, item } of entries) {
-      flatGrid.append(buildCardElement(batch, item, true));
+      let bestCol = 0;
+      for (let i = 1; i < colCount; i++) {
+        if (colHeights[i] < colHeights[bestCol]) bestCol = i;
+      }
+      colEls[bestCol].append(buildCardElement(batch, item, true));
+      colHeights[bestCol] += estimateCardHeight(batch, item, layout) + layout.gap;
     }
-    $('gallery').append(flatGrid);
+
+    $('gallery').append(masonry);
     return;
   }
 

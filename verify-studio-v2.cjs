@@ -223,21 +223,123 @@ async function makePng(page, width, height, color) {
     });
     assert.equal(blobCount, 2, 'Identical reference images across batches should be SHA-256 deduplicated');
 
-    // Switch to "所有创作" (Flat Grid by default) and capture wide Desktop (1920px) + Mobile screenshots
+    // Switch to "所有创作" (Shortest-Column Masonry by default) and test mixed ratios + zoom controls
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.locator('#batchSelect').selectOption('');
     await page.locator('.reference .ref-delete').first().click();
     await page.locator('.reference .ref-delete').first().click();
 
-    assert.equal(await page.locator('.flat-gallery-grid').count(), 1);
-    assert.equal(await page.locator('.batch-group').count(), 0);
+    // Seed an extra mixed batch (3 landscape 16:9 + 4 portrait 2:3) right on top to verify zero-gap shortest-column placement
+    await page.evaluate(
+      async ({ landBytes, portBytes }) => {
+        const landBlob = new Blob([new Uint8Array(landBytes)], { type: 'image/png' });
+        const portBlob = new Blob([new Uint8Array(portBytes)], { type: 'image/png' });
+        const db = await new Promise((r) => {
+          const q = indexedDB.open('shiguang-studio');
+          q.onsuccess = () => r(q.result);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('batches', 'readwrite');
+          tx.objectStore('batches').put({
+            id: 'mixed-masonry-test',
+            created: Date.now() + 5000,
+            prompt: '混排瀑布流测试：3张横图 + 4张竖图',
+            refs: [],
+            config: { model: 'gpt-image-2.6-sunburst', baseUrl: 'https://primary.invalid' },
+            size: '2048x1152',
+            quality: 'high',
+            concurrency: 1,
+            items: [
+              { id: 'm1', number: 1, status: 'done', blob: landBlob, width: 400, height: 225, name: 'm1.png' },
+              { id: 'm2', number: 2, status: 'done', blob: landBlob, width: 400, height: 225, name: 'm2.png' },
+              { id: 'm3', number: 3, status: 'done', blob: landBlob, width: 400, height: 225, name: 'm3.png' },
+              { id: 'm4', number: 4, status: 'done', blob: portBlob, width: 300, height: 400, name: 'm4.png' },
+              { id: 'm5', number: 5, status: 'done', blob: portBlob, width: 300, height: 400, name: 'm5.png' },
+              { id: 'm6', number: 6, status: 'done', blob: portBlob, width: 300, height: 400, name: 'm6.png' },
+              { id: 'm7', number: 7, status: 'done', blob: portBlob, width: 300, height: 400, name: 'm7.png' },
+            ],
+          });
+          tx.oncomplete = resolve;
+          tx.onerror = reject;
+        });
+        db.close();
+      },
+      { landBytes: Array.from(landscapePng), portBytes: Array.from(portraitPng) }
+    );
+    await page.reload();
+    await page.waitForFunction(() => !document.querySelector('#composerFields').disabled);
 
-    await page.screenshot({ path: 'test-results/v3-desktop-grid-light.png', fullPage: true });
+    assert.equal(await page.locator('.masonry-grid').count(), 1);
+    assert.equal(await page.locator('.masonry-col').count(), 5);
+    assert.equal(await page.locator('#zoomReset').innerText(), '5列');
+
+    // Verify m6 sits directly under m1 (shortest column after first 5 cards), eliminating the landscape gap!
+    const masonryBoxes = await page.evaluate(() => {
+      const m1 = document.querySelector('[data-item-id="m1"]').getBoundingClientRect();
+      const m6 = document.querySelector('[data-item-id="m6"]').getBoundingClientRect();
+      const m4 = document.querySelector('[data-item-id="m4"]').getBoundingClientRect();
+      return { m1, m6, m4 };
+    });
+    assert.ok(
+      Math.abs(masonryBoxes.m6.left - masonryBoxes.m1.left) < 2 &&
+        masonryBoxes.m6.top < masonryBoxes.m4.bottom &&
+        masonryBoxes.m6.top - masonryBoxes.m1.bottom <= 22,
+      `m6 should tuck directly under landscape m1: ${JSON.stringify(masonryBoxes)}`
+    );
+
     await page.locator('#themeToggle').click();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
-    await page.screenshot({ path: 'test-results/v3-desktop-grid-dark.png', fullPage: true });
+    await page.screenshot({ path: 'test-results/v4-desktop-masonry-5col-dark.png', fullPage: true });
 
-    // Switch to Grouped View and verify compact 2-image batches sit side-by-side in 2 columns!
+    // Zoom out to 7 cols (compact/dense) & 8 cols (dense)
+    await page.locator('#zoomOut').click();
+    assert.equal(await page.locator('#zoomReset').innerText(), '6列');
+    await page.locator('#zoomOut').click();
+    assert.equal(await page.locator('#zoomReset').innerText(), '7列');
+    assert.equal(await page.locator('.masonry-col').count(), 7);
+    assert.ok(['compact', 'dense'].includes(await page.locator('#gallery').getAttribute('data-card-tier')));
+    await page.screenshot({ path: 'test-results/v4-desktop-masonry-7col-dark.png', fullPage: true });
+
+    // Zoom in to 3 cols (large full cards)
+    await page.locator('#zoomIn').click();
+    await page.locator('#zoomIn').click();
+    await page.locator('#zoomIn').click();
+    await page.locator('#zoomIn').click();
+    assert.equal(await page.locator('#zoomReset').innerText(), '3列');
+    assert.equal(await page.locator('#gallery').getAttribute('data-card-tier'), 'full');
+    await page.screenshot({ path: 'test-results/v4-desktop-masonry-3col-dark.png', fullPage: true });
+
+    // Reset zoom back to 5 cols, then zoom out to 7 cols and reload to verify persistence
+    await page.locator('#zoomReset').click();
+    assert.equal(await page.locator('#zoomReset').innerText(), '5列');
+    await page.locator('#zoomOut').click();
+    await page.locator('#zoomOut').click();
+    await page.reload();
+    await page.waitForFunction(() => !document.querySelector('#composerFields').disabled);
+    assert.equal(await page.locator('#zoomReset').innerText(), '7列');
+
+    // Switch to Mobile 390px: independent mobile col count starts at 1列, can zoom to 2列/3列 without horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.locator('#zoomReset').innerText(), '1列');
+    await page.locator('#zoomOut').click();
+    assert.equal(await page.locator('#zoomReset').innerText(), '2列');
+    assert.equal(await page.locator('.masonry-col').count(), 2);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.screenshot({ path: 'test-results/v4-mobile-2col-dark.png', fullPage: true });
+    await page.locator('#zoomReset').click();
+    assert.equal(await page.locator('#zoomReset').innerText(), '1列');
+
+    // Back to Desktop 1920px, reset to 5列, switch to Grouped View and verify paired 2-image batches & delete
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.locator('#zoomReset').click();
+    assert.equal(await page.locator('#zoomReset').innerText(), '5列');
+
+    // Remove seeded mixed-masonry-test batch so grouped-view pairing test runs on the 2-image batches
+    page.once('dialog', (d) => d.accept());
+    await page.locator('#batchSelect').selectOption('mixed-masonry-test');
+    await page.locator('#deleteBatch').click();
+    await page.waitForFunction(() => document.querySelectorAll('#batchSelect option').length === 3);
+
     await page.locator('#viewGrouped').click();
     assert.equal(await page.locator('.batch-group').count(), 2);
     const groupBoxes = await page
@@ -247,32 +349,6 @@ async function makePng(page, width, height, color) {
       Math.abs(groupBoxes[0].top - groupBoxes[1].top) < 10 && groupBoxes[1].left > groupBoxes[0].left,
       `Compact 2-image batches should sit side-by-side on wide screen: ${JSON.stringify(groupBoxes)}`
     );
-    await page.screenshot({ path: 'test-results/v3-desktop-grouped-dark.png', fullPage: true });
-
-    // Test density switch & persistence
-    await page.locator('#viewGrid').click();
-    await page.locator('#densityCompact').click();
-    assert.equal(await page.locator('#gallery').getAttribute('data-density'), 'compact');
-
-    // Mobile screenshots & overflow check
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: 'test-results/v3-mobile-compact-dark.png', fullPage: true });
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-    await page.locator('#densityNormal').click();
-    await page.locator('#themeToggle').click();
-    await page.screenshot({ path: 'test-results/v3-mobile-light.png', fullPage: true });
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-
-    // Reload preserves dark/light theme, view mode, and density
-    await page.setViewportSize({ width: 1440, height: 960 });
-    await page.locator('#themeToggle').click();
-    await page.locator('#viewGrouped').click();
-    await page.locator('#densityLarge').click();
-    await page.reload();
-    await page.waitForFunction(() => !document.querySelector('#composerFields').disabled);
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
-    assert.equal(await page.locator('#gallery').getAttribute('data-density'), 'large');
-    assert.equal(await page.locator('.batch-group').count(), 2);
 
     // 6. History search & Delete batch
     await page.locator('#historySearch').fill('没有的关键词XYZ');
@@ -299,7 +375,7 @@ async function makePng(page, width, height, color) {
         normalizeSize,
         resolveSubmissionPath,
         submissionPath,
-      } = await import('./api.js?v=20261211-studio3');
+      } = await import('./api.js?v=20261211-studio4');
 
       const noWww = submissionPath({ ...defaults, baseUrl: 'https://kuaiaiapi.com' }, false);
       const probe422 = await resolveSubmissionPath(
