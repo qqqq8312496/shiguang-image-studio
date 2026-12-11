@@ -20,7 +20,7 @@ const assert=require('node:assert/strict');
    return route.fulfill({status:paidStatus,headers,contentType:'application/json',body:JSON.stringify(paidStatus===200?{data:[{b64_json:fixture.toString('base64')}]}:{error:{message:'Invalid URL'}})});
   });
   const run=async({baseUrl='https://www.kuaiaiapi.com/v1',refs=false,requestMode='auto',tag=''})=>page.evaluate(async args=>{
-   const {defaults,generateImage,endpoint}=await import('./api.js?v=20261129-recovery'+args.tag);
+   const {defaults,generateImage,endpoint}=await import('./api.js?v=20261211-studio2'+args.tag);
    const config={...defaults,baseUrl:args.baseUrl,model:'gpt-image-2.6-sunburst',requestMode:args.requestMode};
    const refs=args.refs?[{blob:new Blob(['one'],{type:'image/png'}),name:'one.png'},{blob:new Blob(['two'],{type:'image/png'}),name:'two.png'}]:[];
    try{const image=await generateImage({config,key:'test-routing-user-key',prompt:'private test description',refs,size:'1360x2048',quality:'high',signal:new AbortController().signal,onStatus:()=>{}});return {ok:true,width:image.width,url:endpoint(config,'/v1/images/generations')};}
@@ -44,7 +44,7 @@ const assert=require('node:assert/strict');
   // Explicit choices bypass automatic probing.
   paidStatus=200;calls.length=0;await run({requestMode:'direct'});assert.deepEqual(calls.map(c=>c.path),['/v1/images/generations']);
   calls.length=0;await run({requestMode:'async'});assert.deepEqual(calls.map(c=>c.path),['/v1/images/generations/async']);
-  const normalized=await page.evaluate(async()=>{const {endpoint,defaults}=await import('./api.js?v=20261129-recovery');return [endpoint({...defaults,baseUrl:'https://example.invalid/v1/'},'/v1/images/edits'),endpoint({...defaults,baseUrl:'https://example.invalid/proxy/v1'},'/v1/images/tasks/test'),endpoint({...defaults,baseUrl:'https://example.invalid/proxy'},'/v1/images/generations')];});
+  const normalized=await page.evaluate(async()=>{const {endpoint,defaults}=await import('./api.js?v=20261211-studio2');return [endpoint({...defaults,baseUrl:'https://example.invalid/v1/'},'/v1/images/edits'),endpoint({...defaults,baseUrl:'https://example.invalid/proxy/v1'},'/v1/images/tasks/test'),endpoint({...defaults,baseUrl:'https://example.invalid/proxy'},'/v1/images/generations')];});
   assert.deepEqual(normalized,['https://example.invalid/v1/images/edits','https://example.invalid/proxy/v1/images/tasks/test','https://example.invalid/proxy/v1/images/generations']);
   console.log('PASS: removed async routes detected before paid submission, no real credentials/prompts in probes, cached routing, text and multi-image direct compatibility, /v1 deduplication, no paid fallback/retry, preflight failures never generate, explicit choices and proxy paths retained.');
  }finally{await browser.close();}
